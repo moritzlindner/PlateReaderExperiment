@@ -627,7 +627,8 @@ plot_timeseries(
   position_average = TRUE,
   group_average = TRUE,
   time_unit = "minutes",
-  show_ribbon = TRUE
+  show_ribbon = TRUE,
+  ribbon = "sd"
 )
 ```
 
@@ -638,10 +639,12 @@ Arguments:
 - `position_average`: average positions before plotting;
 - `group_average`: average samples within `by` before plotting;
 - `time_unit`: `"seconds"`, `"minutes"`, or `"hours"`;
-- `show_ribbon`: show mean ± one sample standard deviation across wells
-  (default `TRUE`); use `FALSE` to suppress it. No ribbon is drawn for fewer
-  than two contributing wells or when plotting individual wells
-  (`group_average = FALSE`).
+- `show_ribbon`: show a ribbon (default `TRUE`); use `FALSE` to suppress it.
+  No ribbon is drawn for fewer than two contributing wells or when plotting
+  individual wells (`group_average = FALSE`);
+- `ribbon`: `"sd"` (default) for mean ± sample standard deviation or
+  `"sem"` for mean ± standard error (SD / sqrt(n), not a 95% confidence
+  interval). Counts refer to contributing wells, never positions.
 
 By default each well contributes one position-averaged value per time and
 channel; the colour legend shows the number of contributing wells, not the
@@ -808,6 +811,98 @@ This matters for:
 `na.rm` control and default to ignoring missing values when calculating means. If
 all relevant values are missing, the result remains `NA`.
 
+## 14a. Well and plate variability, repeatability and quality control
+
+Use the original well/position data, before applying `average_positions()`
+or `average_by_group()`. The functions do not alter the experiment.
+
+```r
+# Individual position dispersion in each well, channel and time
+w <- well_variability(x, times = 1)
+w[, c("well", "channel_id", "n_positions", "mean", "sd", "cv")]
+
+# Condition-level statistics: separate physical plates by default
+g <- group_variability(x, by = "group", times = 1)
+g[, c("group", "plate_id", "channel_id", "n_wells",
+      "pooled_within_sd", "pooled_within_cv", "interwell_sd",
+      "interwell_cv", "between_well_sd", "interwell_limit")]
+```
+
+- **Intra-well:** sample SD and CV across position reads of each well.
+  The pooled intra-well SD uses residual degrees-of-freedom weighting.
+- **Inter-well:** sample SD and CV across arithmetic well means within the
+  same condition, channel and time. The corrected between-well variance
+  subtracts the estimated contribution of position sampling, accommodating
+  unequal position counts; negative moment estimates are reported and
+  truncated to zero for the adjusted SD.
+- **Difference limits:** by default, approximately 2.77 × the relevant SD.
+  The intra-well limit describes two comparable position readings; the
+  inter-well limit describes two comparable well means. The position-mean
+  sampling limit estimates a model-based contribution, not actual reread
+  error. These are descriptive limits under independent, homogeneous
+  approximately normal errors, not tests of treatment differences.
+- **Relative variability:** CV is expressed in percent for positive means.
+  Log-scale position summaries and multiplicative limits are computed when
+  all included readings are positive; these use geometric position means
+  (the lower ratio factor is the reciprocal of the reported upper factor).
+
+For unannotated plates, use `by = NULL` to pool wells explicitly. Pool across
+multiple physical plates only when intended (`by_plate = FALSE`); otherwise
+plate-specific statistics avoid mixing within-plate and between-plate effects.
+Ordinary missing readings are omitted by default, and contributing counts are
+reported. A single position or well cannot estimate the relevant sample SD.
+Spatial variation may reflect cell distribution or expression rather than
+technical reader noise; correlated positions invalidate the independent-error
+sampling model. CV is also unstable near zero (especially after blank subtraction).
+
+### Actual paired repeatability
+
+```r
+# Repeated measurements of the same stable plate
+r <- repeatability(x, time_x = 1, time_y = 2, by = "group")
+r$summary
+r$pairs
+
+# Compare two files, explicitly matching corresponding physical wells
+r2 <- repeatability(first, second, match_by = "well", scale = "log")
+plot_repeatability(r2, label_wells = TRUE)
+```
+
+The pair table includes unmatched or unavailable readings, which are excluded
+with a warning (or rejected using `na.rm = FALSE`). The summary shows mean bias
+(y minus x), SD of differences, implied within-acquisition SD, repeatability
+coefficient, Bland–Altman limits of agreement and confidence intervals for
+bias and repeatability coefficient. On the log scale, arithmetic well means
+must be positive and the exponentiated results express ratios. Test-retest
+repeatability requires genuinely stable samples and comparable acquisition
+settings; for changing biological signal or different procedures the same
+calculations describe agreement instead. Correlation is not agreement.
+
+### Visualise across the plate and time
+
+```r
+plot_variability(x, metric = "within_cv", plate_format = 24)
+plot_variability(x, metric = "within_sd", plate_format = 24)
+plot_variability(x, metric = "mean")
+plot_variability(x, metric = "condition_deviation_pct", by = "group")
+plot_well(x, wells = "A1", channels = "GFP", times = 1)
+plot_variability_timeseries(x, by = "group", metric = "cv", time_unit = "hours")
+```
+
+Plate and well heatmaps default to the first time point, with channel/plate
+facets; select other times to inspect them. Condition deviations use the
+same-plate mean of the same condition, including the well itself (at least
+two wells are required). They are exploratory QC maps, not formal outlier
+tests. The within-well heatmap preserves the actual read grid, including
+missing positions. Variability time-series plots distinguish pooled
+intra-well and observed inter-well variability rather than pooling positions
+as independent wells.
+
+Statistical basis: Bland and Altman (1996), *Measurement error*,
+BMJ 312:1654 (doi:10.1136/bmj.312.7047.1654), and Bland and Altman (1999),
+*Measuring agreement in method comparison studies*,
+Stat Methods Med Res 8:135–160 (doi:10.1177/096228029900800204).
+
 ## 15. Object validity and invariants
 
 A valid `PlateReaderExperiment` must satisfy all of the following:
@@ -852,6 +947,13 @@ objects fail early.
 | `plot_violin()` | Violin + sample/position dots |
 | `plot_boxplot()` | Boxplot + sample/position dots |
 | `plot_layout()` | Display the plate layout |
+| `well_variability()` | Individual position SD, CV, counts by well |
+| `group_variability()` | Pooled intra-well and inter-well variability, components and limit estimates |
+| `repeatability()` | Match paired acquisitions; bias, repeatability, limits of agreement |
+| `plot_variability()` | Physical plate heatmap |
+| `plot_well()` | Individual spatial read heatmap |
+| `plot_variability_timeseries()` | Intra- and inter-well variability over time |
+| `plot_repeatability()` | Bland–Altman plot |
 
 Use normal R help for individual functions, for example:
 
@@ -869,7 +971,7 @@ Use normal R help for individual functions, for example:
 
 ## 17. Current scope
 
-Version 0.1.3 supports three Tecan SparkControl export families used during
+The package supports three Tecan SparkControl export families used during
 development:
 
 1. plate-matrix exports, including folders of sequential workbooks;

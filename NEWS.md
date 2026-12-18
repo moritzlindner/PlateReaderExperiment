@@ -1,3 +1,10 @@
+# PlateReaderExperiment 0.1.10
+
+- Add `well_variability()` and `group_variability()` for spatial SD/CV, pooled intra-well and replicate-well variation, unequal-position variance components, absolute difference limits and log-scale ratio factors. Keep plates separate by default.
+- Add `repeatability()` for paired well-mean acquisitions with explicit matching, incomplete-pair diagnostics, bias, repeatability coefficient, confidence intervals and Bland–Altman agreement limits.
+- Add `plot_variability()`, `plot_well()`, `plot_variability_timeseries()` and `plot_repeatability()` for physical plate QC, spatial reads, kinetic variability and agreement.
+- `plot_timeseries()` now supports `ribbon = "sd"` (default) or `"sem"`; `show_ribbon = FALSE` still suppresses the band.
+
 # PlateReaderExperiment 0.1.9
 
 - Stop by default on explicit SparkControl `OVER` and `INVALID` measurement flags, with a consolidated channel/time/well diagnostic. Select `drop_by_channel` to remove affected wells throughout the experiment or `drop_by_timepoint` to remove affected time points throughout the experiment. Original flags and exclusions are recorded in metadata.

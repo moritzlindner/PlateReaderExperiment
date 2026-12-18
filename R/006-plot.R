@@ -1,4 +1,4 @@
-.pre_timeseries_data <- function(x, by, channels, position_average, group_average, time_unit) {
+.pre_timeseries_data <- function(x, by, channels, position_average, group_average, time_unit, ribbon = "sd") {
   if (!(by %in% names(x@design))) .pre_abort("Unknown design column '%s'.", by)
   if (anyNA(x@design[[by]])) .pre_abort("Grouping column '%s' contains missing values.", by)
   if (!is.null(channels)) x <- subset(x, channels = channels)
@@ -33,8 +33,10 @@
     d$n <- length(unique(df$sample_id[idx][observed]))
     d$value <- .pre_mean_or_na(v[observed])
     d$sd <- if (d$n > 1L) stats::sd(v[observed]) else NA_real_
-    d$ymin <- d$value - d$sd
-    d$ymax <- d$value + d$sd
+    d$sem <- if (d$n > 1L) d$sd / sqrt(d$n) else NA_real_
+    spread <- if (ribbon == "sem") d$sem else d$sd
+    d$ymin <- d$value - spread
+    d$ymax <- d$value + spread
     d
   })
   summary_df <- do.call(rbind, summaries)
@@ -69,19 +71,23 @@
 #' @param position_average Average within-well positions before plotting.
 #' @param group_average Average samples within `by` before plotting.
 #' @param time_unit seconds, minutes, or hours.
-#' @param show_ribbon Show mean +/- one sample standard deviation across wells
-#'   when group_average is TRUE. No ribbon is drawn for fewer than two wells.
+#' @param show_ribbon Show a ribbon when group_average is TRUE. No ribbon
+#'   is drawn for fewer than two wells.
+#' @param ribbon Choose mean +/- sample standard deviation ("sd", default)
+#'   or standard error of the mean ("sem") across wells.
 #' @export
 plot_timeseries <- function(
     x, by = "group", channels = NULL,
     position_average = TRUE, group_average = TRUE,
-    time_unit = c("seconds", "minutes", "hours"), show_ribbon = TRUE) {
+    time_unit = c("seconds", "minutes", "hours"), show_ribbon = TRUE,
+    ribbon = c("sd", "sem")) {
 
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
     .pre_abort("Package 'ggplot2' is required for plotting. Install it with install.packages('ggplot2').")
   }
   time_unit <- match.arg(time_unit)
-  df <- .pre_timeseries_data(x, by, channels, position_average, group_average, time_unit)
+  ribbon <- match.arg(ribbon)
+  df <- .pre_timeseries_data(x, by, channels, position_average, group_average, time_unit, ribbon)
 
   p <- ggplot2::ggplot(
     df,
@@ -98,7 +104,8 @@ plot_timeseries <- function(
   p <- p +
     ggplot2::geom_line(na.rm = TRUE) +
     ggplot2::geom_point(na.rm = TRUE) +
-    ggplot2::labs(x = paste("Time [", time_unit, "]", sep = ""), y = "Signal", colour = by) +
+    ggplot2::labs(x = paste("Time [", time_unit, "]", sep = ""), y = "Signal", colour = by,
+                  caption = if (group_average && show_ribbon) paste("Ribbon: mean +/-", toupper(ribbon)) else NULL) +
     ggplot2::theme_bw()
 
   if (length(unique(df$channel_id)) > 1L) {

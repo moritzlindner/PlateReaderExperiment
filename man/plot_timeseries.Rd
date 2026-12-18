@@ -9,7 +9,8 @@ plot_timeseries(
   position_average = TRUE,
   group_average = TRUE,
   time_unit = c("seconds", "minutes", "hours"),
-  show_ribbon = TRUE
+  show_ribbon = TRUE,
+  ribbon = c("sd", "sem")
 )
 }
 \arguments{
@@ -19,7 +20,8 @@ plot_timeseries(
   \item{position_average}{Logical; average within-well positions before plotting.}
   \item{group_average}{Logical; average samples within \code{by} before plotting.}
   \item{time_unit}{Display time unit: seconds, minutes, or hours.}
-  \item{show_ribbon}{Logical; show mean plus/minus one sample standard deviation across wells when group averaging is enabled (default TRUE). No ribbon is drawn for fewer than two wells.}
+  \item{show_ribbon}{Logical; show a ribbon when group averaging is enabled (default TRUE). No ribbon is drawn for fewer than two wells.}
+  \item{ribbon}{Choose mean plus/minus sample SD (\code{"sd"}, default) or standard error of the mean (\code{"sem"}, SD divided by the square root of the number of contributing wells).}
 }
 \description{
 Creates line-and-point time-series plots using experimental-design groups and one or more measurement channels.
