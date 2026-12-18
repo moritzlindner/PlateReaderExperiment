@@ -1,3 +1,8 @@
+# PlateReaderExperiment 0.1.9
+
+- Stop by default on explicit SparkControl `OVER` and `INVALID` measurement flags, with a consolidated channel/time/well diagnostic. Select `drop_by_channel` to remove affected wells throughout the experiment or `drop_by_timepoint` to remove affected time points throughout the experiment. Original flags and exclusions are recorded in metadata.
+- Time-series plots show mean ± sample SD ribbons by default and contributing-well counts (or ranges if counts vary) in the colour legend. Set `show_ribbon = FALSE` to suppress ribbons.
+
 # PlateReaderExperiment 0.1.8
 
 - Time merges use explicit complete `timeData()$absolute_time` values before consulting acquisition timestamps, so manually shifted clock times can be merged.

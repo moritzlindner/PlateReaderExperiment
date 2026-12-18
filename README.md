@@ -288,8 +288,9 @@ The assay becomes:
 well/sample × channel × kinetic cycle/time × position
 ```
 
-If a kinetic acquisition was interrupted, observed data are retained and missing
-cycles or positions are represented by `NA`.
+If a kinetic acquisition was interrupted, unobserved (blank) cycles or positions
+are represented by `NA`. Explicit `OVER` or `INVALID` measurement flags require
+an explicit exclusion policy, as described below.
 
 ### Import arguments
 
@@ -300,7 +301,8 @@ read.tecan(
   pattern = "\\.(xlsx|xlsm)$",
   recursive = FALSE,
   order_by = c("start_time", "file"),
-  tz = Sys.timezone()
+  tz = Sys.timezone(),
+  invalid_value_handling = c("error", "drop_by_channel", "drop_by_timepoint")
 )
 ```
 
@@ -309,7 +311,37 @@ read.tecan(
 - `pattern`: files selected when `path` is a folder;
 - `recursive`: search subdirectories;
 - `order_by`: order sequential single-time workbooks (plate-matrix or single-time multi-read) by acquisition start time or filename;
-- `tz`: time zone applied to timestamps without an explicit zone.
+- `tz`: time zone applied to timestamps without an explicit zone;
+- `invalid_value_handling`: how to handle explicit instrument measurement flags.
+
+### Handling invalid and saturated measurements
+
+`OVER` and `INVALID` in individual measurements or reported Mean/StDev rows
+are detected for all supported Tecan export layouts. By default, import stops
+with a consolidated error identifying affected channels, time-point IDs (ranges
+where consecutive), wells and flags. The default protects the reference
+population when averaging trajectories.
+
+Choose one of the following policies explicitly:
+
+| Mode | Exclusion |
+| --- | --- |
+| `"error"` (default) | Stop if there is any explicit invalid measurement flag. |
+| `"drop_by_channel"` | Remove each affected well across **all** channels, times and positions. |
+| `"drop_by_timepoint"` | Remove each affected time point across **all** wells, channels and positions. |
+
+```r
+x <- read.tecan(path, invalid_value_handling = "drop_by_channel")
+metadata(x)$invalid_measurements
+metadata(x)$invalid_value_exclusions
+```
+
+The importer emits a consolidated warning when data are excluded. The flag
+table retains the original well, channel, time ID, file, worksheet row, field,
+and flag; exclusions retain the original identifiers. Retained time IDs and
+elapsed times are not renumbered. A policy that would remove every well or
+every time point is rejected. Blank cells and absent measurements/timestamps
+still become `NA` and do not trigger this policy.
 
 A folder containing multiple kinetic workbooks is intentionally rejected because
 those files could represent replicate plates rather than consecutive time points.
@@ -594,7 +626,8 @@ plot_timeseries(
   channels = c("eGFP-Peak-Peak", "eGFP-Peak-Trough"),
   position_average = TRUE,
   group_average = TRUE,
-  time_unit = "minutes"
+  time_unit = "minutes",
+  show_ribbon = TRUE
 )
 ```
 
@@ -604,7 +637,19 @@ Arguments:
 - `channels`: optional channel selection;
 - `position_average`: average positions before plotting;
 - `group_average`: average samples within `by` before plotting;
-- `time_unit`: `"seconds"`, `"minutes"`, or `"hours"`.
+- `time_unit`: `"seconds"`, `"minutes"`, or `"hours"`;
+- `show_ribbon`: show mean ± one sample standard deviation across wells
+  (default `TRUE`); use `FALSE` to suppress it. No ribbon is drawn for fewer
+  than two contributing wells or when plotting individual wells
+  (`group_average = FALSE`).
+
+By default each well contributes one position-averaged value per time and
+channel; the colour legend shows the number of contributing wells, not the
+number of positions. If n differs among plotted nonempty points/channels,
+the legend displays its range (e.g. `treated (n=4-6)`). If positions are not
+averaged, each position has a separate line and summary. For well-level SD
+and counts, pass data before `average_by_group()`; already averaged objects
+no longer contain the underlying well-level variability.
 
 The function prefers `observed_time_s`, then `nominal_time_s`, and finally the time
 index if explicit timing is unavailable. Multiple channels are faceted with free
@@ -749,7 +794,8 @@ plot_timeseries(
 ## 14. Missing and incomplete measurements
 
 The package uses `NA` for unobserved assay cells. It does not insert zeros for
-missing reads.
+missing reads. Explicit instrument measurement flags are handled by the
+separate import policy described in Section 3, not silently included in means.
 
 This matters for:
 

@@ -1,4 +1,4 @@
-.tecan_parse_plate_channel <- function(m, start_row, end_row, file, tz) {
+.tecan_parse_plate_channel <- function(m, start_row, end_row, file, tz, invalid = NULL) {
   block <- m[start_row:end_row, , drop = FALSE]
   header <- which(block[, 1L] == "<>")
   if (length(header) != 1L) {
@@ -53,9 +53,10 @@
                  basename(file), measured[[k]], channel)
     }
     sheet_row <- start_row + data_start + rr - 2L
-    values[[k]] <- .tecan_cell_number(
+    values[[k]] <- .tecan_measurement_number(
       block[data_start + rr - 1L, cc + 1L], file, sheet_row,
-      sprintf("measurement for %s/%s", channel, measured[[k]]), TRUE
+      sprintf("measurement for %s/%s", channel, measured[[k]]),
+      invalid, channel, measured[[k]], "P001"
     )
   }
 
@@ -74,7 +75,7 @@
   )
 }
 
-.tecan_parse_plate_file <- function(file, sheet, tz) {
+.tecan_parse_plate_file <- function(file, sheet, tz, invalid = NULL) {
   m <- .tecan_read_matrix(file, sheet)
   mode_rows <- which(m[, 1L] == "Mode")
   if (!length(mode_rows)) .pre_abort("'%s': no channel Mode blocks found.", basename(file))
@@ -85,7 +86,7 @@
   blocks <- vector("list", length(mode_rows))
   for (i in seq_along(mode_rows)) {
     end <- if (i < length(mode_rows)) mode_rows[[i + 1L]] - 1L else nrow(m)
-    blocks[[i]] <- .tecan_parse_plate_channel(m, mode_rows[[i]], end, file, tz)
+    blocks[[i]] <- .tecan_parse_plate_channel(m, mode_rows[[i]], end, file, tz, invalid)
   }
   channels <- vapply(blocks, `[[`, character(1L), "channel")
   if (anyDuplicated(channels)) .pre_abort("'%s': duplicate channel names.", basename(file))
@@ -133,9 +134,10 @@
   invisible(TRUE)
 }
 
-.tecan_build_plate_experiment <- function(files, sheet, tz, order_by = c("start_time", "file")) {
+.tecan_build_plate_experiment <- function(files, sheet, tz, order_by = c("start_time", "file"),
+                                          invalid = NULL) {
   order_by <- match.arg(order_by)
-  parsed <- lapply(files, .tecan_parse_plate_file, sheet = sheet, tz = tz)
+  parsed <- lapply(files, .tecan_parse_plate_file, sheet = sheet, tz = tz, invalid = invalid)
   .tecan_validate_plate_files(parsed)
   if (order_by == "start_time") {
     oo <- order(vapply(parsed, `[[`, numeric(1L), "representative_time"), basename(files))

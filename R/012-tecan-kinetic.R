@@ -7,7 +7,7 @@
   z[[1L]] * 3600 + z[[2L]] * 60 + z[[3L]]
 }
 
-.tecan_parse_kinetic_channel <- function(m, start_row, end_row, file, tz) {
+.tecan_parse_kinetic_channel <- function(m, start_row, end_row, file, tz, invalid = NULL) {
   channel <- NA_character_
   name_rows <- which(m[start_row:end_row, 1L] == "Name") + start_row - 1L
   if (length(name_rows)) channel <- .tecan_row_value(m, name_rows[[1L]])
@@ -88,27 +88,37 @@
     if (length(time_r) != 1L || length(temp_r) != 1L || length(mean_r) != 1L || length(sd_r) != 1L) {
       .pre_abort("'%s' well %s: expected one Time [s], temperature, Mean and StDev row.", basename(file), well)
     }
-    relative <- vapply(excel_cols, function(cc) .tecan_cell_number(m[time_r, cc], file, time_r, "cycle time", TRUE), numeric(1L))
-    temperature <- vapply(excel_cols, function(cc) .tecan_cell_number(m[temp_r, cc], file, temp_r, "temperature", TRUE), numeric(1L))
-    reported_mean <- vapply(excel_cols, function(cc) .tecan_cell_number(m[mean_r, cc], file, mean_r, "reported mean", TRUE), numeric(1L))
-    reported_sd <- vapply(excel_cols, function(cc) .tecan_cell_number(m[sd_r, cc], file, sd_r, "reported SD", TRUE), numeric(1L))
+    relative <- vapply(excel_cols, function(cc) .tecan_cell_number(m[time_r, cc], file, time_r, "cycle time", TRUE, warn_invalid = FALSE), numeric(1L))
+    temperature <- vapply(excel_cols, function(cc) .tecan_cell_number(m[temp_r, cc], file, temp_r, "temperature", TRUE, warn_invalid = FALSE), numeric(1L))
+    reported_mean <- vapply(seq_along(excel_cols), function(i) {
+      .tecan_measurement_number(m[mean_r, excel_cols[[i]]], file, mean_r, "reported mean",
+                                invalid, channel, well, "Mean", cycles[[i]])
+    }, numeric(1L))
+    reported_sd <- vapply(seq_along(excel_cols), function(i) {
+      .tecan_measurement_number(m[sd_r, excel_cols[[i]]], file, sd_r, "reported SD",
+                                invalid, channel, well, "StDev", cycles[[i]])
+    }, numeric(1L))
 
     vals <- matrix(NA_real_, nrow = length(positions), ncol = length(cycles),
                    dimnames = list(position = positions, cycle = as.character(cycles)))
+    flagged_positions <- matrix(FALSE, nrow = length(positions), ncol = length(cycles))
     for (pp in seq_along(positions)) {
       pr <- seg_rows[m[seg_rows, 1L] == positions[[pp]]]
       if (length(pr) != 1L) {
         .pre_abort("'%s' well %s: position row '%s' is missing or duplicated.", basename(file), well, positions[[pp]])
       }
-      vals[pp, ] <- vapply(excel_cols, function(cc) {
-        .tecan_cell_number(m[pr, cc], file, pr, sprintf("value at %s", positions[[pp]]), TRUE)
+      flagged_positions[pp, ] <- toupper(trimws(m[pr, excel_cols])) %in% c("OVER", "INVALID")
+      vals[pp, ] <- vapply(seq_along(excel_cols), function(i) {
+        .tecan_measurement_number(m[pr, excel_cols[[i]]], file, pr,
+                                  sprintf("value at %s", positions[[pp]]),
+                                  invalid, channel, well, positions[[pp]], cycles[[i]])
       }, numeric(1L))
     }
 
     for (cc in seq_along(cycles)) {
       calc <- .pre_mean_or_na(vals[, cc], TRUE)
       repm <- reported_mean[[cc]]
-      if (!is.na(calc) && !is.na(repm)) {
+      if (!any(flagged_positions[, cc]) && !is.na(calc) && !is.na(repm)) {
         tol <- max(1e-6, abs(repm) * 1e-8)
         if (abs(calc - repm) > tol) {
           .pre_abort("'%s' well %s cycle %d: reported Mean does not match position values.",
@@ -133,7 +143,7 @@
   )
 }
 
-.tecan_parse_kinetic_file <- function(file, sheet, tz) {
+.tecan_parse_kinetic_file <- function(file, sheet, tz, invalid = NULL) {
   m <- .tecan_read_matrix(file, sheet)
   mode_rows <- which(m[, 1L] == "Mode")
   if (!length(mode_rows)) .pre_abort("'%s': no Mode rows.", basename(file))
@@ -152,7 +162,7 @@
   blocks <- vector("list", length(channel_rows))
   for (i in seq_along(channel_rows)) {
     end <- if (i < length(channel_rows)) channel_rows[[i + 1L]] - 1L else nrow(m)
-    blocks[[i]] <- .tecan_parse_kinetic_channel(m, channel_rows[[i]], end, file, tz)
+    blocks[[i]] <- .tecan_parse_kinetic_channel(m, channel_rows[[i]], end, file, tz, invalid)
   }
   channels <- vapply(blocks, `[[`, character(1L), "channel")
   if (anyDuplicated(channels)) .pre_abort("'%s': duplicate kinetic channel names.", basename(file))
@@ -182,8 +192,8 @@
   )
 }
 
-.tecan_build_kinetic_experiment <- function(file, sheet, tz) {
-  z <- .tecan_parse_kinetic_file(file, sheet, tz)
+.tecan_build_kinetic_experiment <- function(file, sheet, tz, invalid = NULL) {
+  z <- .tecan_parse_kinetic_file(file, sheet, tz, invalid)
   samples <- z$samples
   channels <- z$channels
   cycles <- z$cycles

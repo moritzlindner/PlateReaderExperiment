@@ -1,5 +1,5 @@
 .tecan_parse_single_multiread_channel <- function(
-    m, start_row, end_row, file, tz, interrupted = FALSE) {
+    m, start_row, end_row, file, tz, interrupted = FALSE, invalid = NULL) {
 
   block <- m[start_row:end_row, , drop = FALSE]
 
@@ -187,15 +187,17 @@
   for (well in intersect(declared_wells, wells_in_matrix)) {
     cc <- excel_cols[[well]]
     if (length(mean_r) == 1L) {
-      reported_mean[[well]] <- .tecan_cell_number(
+      reported_mean[[well]] <- .tecan_measurement_number(
         block[mean_r, cc], file, start_row + mean_r - 1L,
-        sprintf("reported mean for %s/%s", channel, well), TRUE
+        sprintf("reported mean for %s/%s", channel, well),
+        invalid, channel, well, "Mean"
       )
     }
     if (length(sd_r) == 1L) {
-      reported_sd[[well]] <- .tecan_cell_number(
+      reported_sd[[well]] <- .tecan_measurement_number(
         block[sd_r, cc], file, start_row + sd_r - 1L,
-        sprintf("reported SD for %s/%s", channel, well), TRUE
+        sprintf("reported SD for %s/%s", channel, well),
+        invalid, channel, well, "StDev"
       )
     }
   }
@@ -215,9 +217,10 @@
     }
     for (well in intersect(declared_wells, wells_in_matrix)) {
       cc <- excel_cols[[well]]
-      values[pp, well] <- .tecan_cell_number(
+      values[pp, well] <- .tecan_measurement_number(
         block[pr, cc], file, start_row + pr - 1L,
-        sprintf("measurement for %s/%s/%s", channel, well, positions[[pp]]), TRUE
+        sprintf("measurement for %s/%s/%s", channel, well, positions[[pp]]),
+        invalid, channel, well, positions[[pp]]
       )
     }
   }
@@ -264,7 +267,7 @@
   )
 }
 
-.tecan_parse_single_multiread_file <- function(file, sheet, tz) {
+.tecan_parse_single_multiread_file <- function(file, sheet, tz, invalid = NULL) {
   m <- .tecan_read_matrix(file, sheet)
   interrupted <- .tecan_is_interrupted(m)
   mode_rows <- which(m[, 1L] == "Mode")
@@ -279,7 +282,7 @@
   for (i in seq_along(mode_rows)) {
     end <- if (i < length(mode_rows)) mode_rows[[i + 1L]] - 1L else nrow(m)
     blocks[[i]] <- .tecan_parse_single_multiread_channel(
-      m, mode_rows[[i]], end, file, tz, interrupted = interrupted
+      m, mode_rows[[i]], end, file, tz, interrupted = interrupted, invalid = invalid
     )
   }
 
@@ -346,10 +349,10 @@
 }
 
 .tecan_build_single_multiread_experiment <- function(
-    files, sheet, tz, order_by = c("start_time", "file")) {
+    files, sheet, tz, order_by = c("start_time", "file"), invalid = NULL) {
 
   order_by <- match.arg(order_by)
-  parsed <- lapply(files, .tecan_parse_single_multiread_file, sheet = sheet, tz = tz)
+  parsed <- lapply(files, .tecan_parse_single_multiread_file, sheet = sheet, tz = tz, invalid = invalid)
   .tecan_validate_single_multiread_files(parsed)
 
   interrupted <- vapply(parsed, `[[`, logical(1L), "interrupted")

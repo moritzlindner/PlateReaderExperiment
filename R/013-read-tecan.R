@@ -15,6 +15,13 @@
 #' @param order_by For folders of single-time exports, order time points by
 #'   start time or file name.
 #' @param tz Time zone for timestamps lacking an explicit zone.
+#' @param invalid_value_handling Handling of explicit instrument flags (OVER or
+#'   INVALID in individual readings, Mean or StDev). By default, stop and
+#'   report affected channels, time points and wells. "drop_by_channel" removes
+#'   every affected well from all channels and time points;
+#'   "drop_by_timepoint" removes every affected time point for all wells and
+#'   channels. Blank cells remain NA. Exclusions and original flags are
+#'   recorded in metadata.
 #' @return PlateReaderExperiment.
 #' @export
 read.tecan <- function(
@@ -23,8 +30,13 @@ read.tecan <- function(
     pattern = "\\.(xlsx|xlsm)$",
     recursive = FALSE,
     order_by = c("start_time", "file"),
-    tz = Sys.timezone()) {
+    tz = Sys.timezone(),
+    invalid_value_handling = c("error", "drop_by_channel", "drop_by_timepoint")) {
 
+  invalid_value_handling <- match.arg(invalid_value_handling)
+  invalid <- new.env(parent = emptyenv())
+  invalid$records <- list()
+  finish <- function(x) .tecan_handle_invalid(x, invalid, invalid_value_handling)
   order_by <- match.arg(order_by)
   if (is.na(tz) || !nzchar(tz)) tz <- "UTC"
 
@@ -41,10 +53,10 @@ read.tecan <- function(
                  paste(sprintf("%s=%s", basename(files), formats), collapse = "; "))
     }
     if (formats[[1L]] == "plate_matrix") {
-      return(.tecan_build_plate_experiment(files, sheet, tz, order_by))
+      return(finish(.tecan_build_plate_experiment(files, sheet, tz, order_by, invalid)))
     }
     if (formats[[1L]] == "single_time_multi_read") {
-      return(.tecan_build_single_multiread_experiment(files, sheet, tz, order_by))
+      return(finish(.tecan_build_single_multiread_experiment(files, sheet, tz, order_by, invalid)))
     }
     if (length(files) != 1L) {
       .pre_abort(paste0(
@@ -52,17 +64,17 @@ read.tecan <- function(
         "replicate plates rather than consecutive time points. Read each workbook separately."
       ))
     }
-    return(.tecan_build_kinetic_experiment(files[[1L]], sheet, tz))
+    return(finish(.tecan_build_kinetic_experiment(files[[1L]], sheet, tz, invalid)))
   }
 
   if (!file.exists(path)) .pre_abort("Path does not exist: %s", path)
   format <- .tecan_detect_format(path, sheet)
   if (format == "plate_matrix") {
-    .tecan_build_plate_experiment(path, sheet, tz, order_by)
+    finish(.tecan_build_plate_experiment(path, sheet, tz, order_by, invalid))
   } else if (format == "single_time_multi_read") {
-    .tecan_build_single_multiread_experiment(path, sheet, tz, order_by)
+    finish(.tecan_build_single_multiread_experiment(path, sheet, tz, order_by, invalid))
   } else if (format == "kinetic_multi_read") {
-    .tecan_build_kinetic_experiment(path, sheet, tz)
+    finish(.tecan_build_kinetic_experiment(path, sheet, tz, invalid))
   } else {
     .pre_abort("Unsupported Tecan format '%s'.", format)
   }

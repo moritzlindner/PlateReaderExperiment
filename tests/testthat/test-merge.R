@@ -219,12 +219,12 @@ test_that("merged objects support subsetting, grouping and long-format conversio
 
 test_that("real Tecan imports can be merged after separate plate annotation", {
   f <- system.file("extdata", "tecan_kinetic_multiread.xlsx", package = "PlateReaderExperiment")
-  x <- suppressWarnings(read.tecan(f, tz = "Europe/Berlin"))
+  x <- suppressWarnings(read.tecan(f, tz = "Europe/Berlin", invalid_value_handling = "drop_by_timepoint"))
   y <- x
   x <- set_design(x, data.frame(well = sampleData(x)$well, group = "control"), by = "well")
   y <- set_design(y, data.frame(well = sampleData(y)$well, group = "treated"), by = "well")
   z <- merge_experiments(control_plate = x, treated_plate = y)
-  expect_equal(dim(z), c(48, 2, 3, 12))
+  expect_equal(dim(z), c(48, 2, 2, 12))
   expect_equal(design(z)$group, rep(c("control", "treated"), each = 24))
   expect_true(validObject(z))
   expect_true(validObject(average_by_group(average_positions(z), by = "group")))

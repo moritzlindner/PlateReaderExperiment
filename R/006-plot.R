@@ -1,3 +1,66 @@
+.pre_timeseries_data <- function(x, by, channels, position_average, group_average, time_unit) {
+  if (!(by %in% names(x@design))) .pre_abort("Unknown design column '%s'.", by)
+  if (anyNA(x@design[[by]])) .pre_abort("Grouping column '%s' contains missing values.", by)
+  if (!is.null(channels)) x <- subset(x, channels = channels)
+  if (position_average && dim(x)[[4L]] > 1L) x <- average_positions(x)
+  df <- as.data.frame(x, drop_na = FALSE, include_channel_metadata = FALSE,
+                      include_acquisition_metadata = FALSE)
+  if (!nrow(df)) .pre_abort("No measurements available to plot.")
+
+  if ("observed_time_s" %in% names(df) && any(!is.na(df$observed_time_s))) {
+    df$.plot_time <- df$observed_time_s
+  } else if ("nominal_time_s" %in% names(df) && any(!is.na(df$nominal_time_s))) {
+    df$.plot_time <- df$nominal_time_s
+  } else if ("time_index" %in% names(df) && any(!is.na(df$time_index))) {
+    df$.plot_time <- df$time_index - 1L
+  } else {
+    df$.plot_time <- match(df$time_id, x@timeData$time_id) - 1L
+  }
+  divisor <- switch(time_unit, seconds = 1, minutes = 60, hours = 3600)
+  df$.plot_time <- df$.plot_time / divisor
+
+  # Summarise across wells, not across the within-well positions. If positions
+  # were not averaged, each position retains a separate trace and SD ribbon.
+  df$.design_group <- as.character(df[[by]])
+  strata <- split(seq_len(nrow(df)),
+                  list(df$.design_group, df$channel_id, df$time_id, df$position_id),
+                  drop = TRUE)
+  summaries <- lapply(strata, function(idx) {
+    d <- df[idx[1L], unique(c(by, ".design_group", "channel_id", "time_id", "position_id", ".plot_time")),
+            drop = FALSE]
+    v <- df$value[idx]
+    observed <- !is.na(v) & !is.na(df$.plot_time[idx])
+    d$n <- length(unique(df$sample_id[idx][observed]))
+    d$value <- .pre_mean_or_na(v[observed])
+    d$sd <- if (d$n > 1L) stats::sd(v[observed]) else NA_real_
+    d$ymin <- d$value - d$sd
+    d$ymax <- d$value + d$sd
+    d
+  })
+  summary_df <- do.call(rbind, summaries)
+  # Count contributing wells per plotted channel/time/position stratum. A
+  # range exposes ordinary missing observations rather than implying fixed n.
+  groups <- unique(df$.design_group)
+  labels <- vapply(groups, function(g) {
+    n <- summary_df$n[summary_df$.design_group == g & summary_df$n > 0L]
+    if (!length(n)) return(sprintf("%s (n=0)", g))
+    nr <- range(n)
+    count <- if (nr[1L] == nr[2L]) as.character(nr[1L]) else paste(nr, collapse = "-")
+    sprintf("%s (n=%s)", g, count)
+  }, character(1L))
+  df$.plot_colour <- factor(df$.design_group, levels = groups, labels = labels)
+  summary_df$.plot_colour <- factor(summary_df$.design_group, levels = groups, labels = labels)
+
+  if (!any(summary_df$n > 0L)) .pre_abort("No non-missing measurements available to plot.")
+  if (group_average) {
+    df <- summary_df
+    df$.plot_group <- interaction(df$.design_group, df$channel_id, df$position_id, drop = TRUE)
+  } else {
+    df$.plot_group <- interaction(df$sample_id, df$channel_id, df$position_id, drop = TRUE)
+  }
+  df
+}
+
 #' Plot time series by group and channel
 #'
 #' @param x PlateReaderExperiment.
@@ -6,39 +69,35 @@
 #' @param position_average Average within-well positions before plotting.
 #' @param group_average Average samples within `by` before plotting.
 #' @param time_unit seconds, minutes, or hours.
+#' @param show_ribbon Show mean +/- one sample standard deviation across wells
+#'   when group_average is TRUE. No ribbon is drawn for fewer than two wells.
 #' @export
 plot_timeseries <- function(
     x, by = "group", channels = NULL,
     position_average = TRUE, group_average = TRUE,
-    time_unit = c("seconds", "minutes", "hours")) {
+    time_unit = c("seconds", "minutes", "hours"), show_ribbon = TRUE) {
 
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
     .pre_abort("Package 'ggplot2' is required for plotting. Install it with install.packages('ggplot2').")
   }
   time_unit <- match.arg(time_unit)
-  if (!(by %in% names(x@design))) .pre_abort("Unknown design column '%s'.", by)
-  if (!is.null(channels)) x <- subset(x, channels = channels)
-  if (position_average && dim(x)[[4L]] > 1L) x <- average_positions(x)
-  if (group_average) x <- average_by_group(x, by = by)
-  df <- as.data.frame(x, drop_na = TRUE, include_acquisition_metadata = FALSE)
+  df <- .pre_timeseries_data(x, by, channels, position_average, group_average, time_unit)
 
-  if ("observed_time_s" %in% names(df) && any(!is.na(df$observed_time_s))) {
-    df$.plot_time <- df$observed_time_s
-  } else if ("nominal_time_s" %in% names(df) && any(!is.na(df$nominal_time_s))) {
-    df$.plot_time <- df$nominal_time_s
-  } else {
-    df$.plot_time <- match(df$time_id, x@timeData$time_id) - 1L
-  }
-  divisor <- switch(time_unit, seconds = 1, minutes = 60, hours = 3600)
-  df$.plot_time <- df$.plot_time / divisor
-
-  group_var <- if (group_average) by else "sample_id"
   p <- ggplot2::ggplot(
     df,
-    ggplot2::aes_string(x = ".plot_time", y = "value", colour = by, group = group_var)
-  ) +
-    ggplot2::geom_line() +
-    ggplot2::geom_point() +
+    ggplot2::aes_string(x = ".plot_time", y = "value",
+                        colour = ".plot_colour", group = ".plot_group")
+  )
+  if (group_average && show_ribbon) {
+    p <- p + ggplot2::geom_ribbon(
+      mapping = ggplot2::aes_string(x = ".plot_time", ymin = "ymin", ymax = "ymax",
+                                   fill = ".plot_colour", group = ".plot_group"),
+      inherit.aes = FALSE, alpha = 0.2, colour = NA, show.legend = FALSE, na.rm = TRUE
+    )
+  }
+  p <- p +
+    ggplot2::geom_line(na.rm = TRUE) +
+    ggplot2::geom_point(na.rm = TRUE) +
     ggplot2::labs(x = paste("Time [", time_unit, "]", sep = ""), y = "Signal", colour = by) +
     ggplot2::theme_bw()
 

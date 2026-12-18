@@ -172,7 +172,8 @@
   out
 }
 
-.tecan_cell_number <- function(x, file, row, context, allow_missing = TRUE) {
+.tecan_cell_number <- function(x, file, row, context, allow_missing = TRUE,
+                               warn_invalid = TRUE) {
   if (is.na(x) || !nzchar(trimws(as.character(x)))) {
     if (allow_missing) return(NA_real_)
     .pre_abort("'%s' row %d: missing %s.", basename(file), row, context)
@@ -180,7 +181,7 @@
 
   token <- toupper(trimws(as.character(x)))
   if (token %in% c("OVER", "INVALID")) {
-    warning(
+    if (warn_invalid) warning(
       sprintf(
         "'%s' row %d: %s value '%s' was reported by SparkControl and has been converted to NA.",
         basename(file), row, context, token
@@ -258,4 +259,83 @@
   multi_read <- any(grepl("^Multiple Reads per Well", m[, 1L]))
   if (multi_read) return("single_time_multi_read")
   .pre_abort("Unsupported Tecan SparkControl result format in '%s'.", basename(file))
+}
+
+# Keep explicit instrument flags distinct from blank/unobserved measurements.
+# The collector is local to one read.tecan() call, including folder imports.
+.tecan_measurement_number <- function(x, file, row, context, invalid, channel,
+                                      well, field, cycle = NA_integer_) {
+  token <- toupper(trimws(as.character(x)))
+  if (!is.na(token) && token %in% c("OVER", "INVALID")) {
+    if (!is.null(invalid)) {
+      invalid$records[[length(invalid$records) + 1L]] <- data.frame(
+        source_file = normalizePath(file, winslash = "/", mustWork = TRUE),
+        source_row = row, sample_id = well, channel_id = channel,
+        cycle = cycle, field = field, flag = token, stringsAsFactors = FALSE
+      )
+    }
+    return(NA_real_)
+  }
+  .tecan_cell_number(x, file, row, context, allow_missing = TRUE)
+}
+
+.tecan_time_ranges <- function(indices, time_ids) {
+  indices <- sort(unique(indices))
+  runs <- split(indices, cumsum(c(TRUE, diff(indices) != 1L)))
+  paste(vapply(runs, function(i) {
+    if (length(i) == 1L) time_ids[i] else paste0(time_ids[i[1L]], "-", time_ids[i[length(i)]])
+  }, character(1L)), collapse = ", ")
+}
+
+.tecan_handle_invalid <- function(x, invalid, mode) {
+  # The builders populate the collector while evaluating x. Force the import
+  # before inspecting its flags (R arguments are evaluated lazily).
+  force(x)
+  if (!length(invalid$records)) return(x)
+  flags <- do.call(rbind, invalid$records)
+  # Map flags to logical time points after the importer has ordered the files
+  # or kinetic cycles. Full paths distinguish files with identical basenames.
+  time_index <- if (identical(x@metadata$source_format, "kinetic_multi_read")) {
+    match(flags$cycle, x@timeData$cycle)
+  } else {
+    match(flags$source_file, x@metadata$source_files)
+  }
+  if (anyNA(time_index)) .pre_abort("Failed to locate flagged Tecan measurements in the time dimension.")
+  flags$time_id <- x@timeData$time_id[time_index]
+  rownames(flags) <- NULL
+
+  descriptions <- vapply(unique(flags$channel_id), function(ch) {
+    i <- which(flags$channel_id == ch)
+    sprintf("%s at %s (wells: %s; %s)", ch,
+            .tecan_time_ranges(time_index[i], x@timeData$time_id),
+            paste(unique(flags$sample_id[i]), collapse = ", "),
+            paste(unique(flags$flag[i]), collapse = ", "))
+  }, character(1L))
+  report <- paste0("Invalid Tecan measurement values: ", paste(descriptions, collapse = "; "), ".")
+  if (mode == "error") {
+    .pre_abort("%s Please select invalid_value_handling = 'drop_by_channel' (remove affected wells across all channels and times) or 'drop_by_timepoint' (remove affected time points across all wells and channels).",
+               report)
+  }
+
+  dropped_samples <- dropped_times <- character()
+  if (mode == "drop_by_channel") {
+    dropped_samples <- unique(flags$sample_id)
+    keep <- setdiff(x@sampleData$sample_id, dropped_samples)
+    if (!length(keep)) .pre_abort("%s 'drop_by_channel' would remove every well. Choose another handling mode.", report)
+    x <- subset(x, samples = keep)
+  } else {
+    dropped_times <- x@timeData$time_id[sort(unique(time_index))]
+    keep <- setdiff(x@timeData$time_id, dropped_times)
+    if (!length(keep)) .pre_abort("%s 'drop_by_timepoint' would remove every time point. Choose another handling mode.", report)
+    x <- subset(x, times = keep)
+  }
+  x@metadata$invalid_measurements <- flags
+  x@metadata$invalid_value_handling <- mode
+  x@metadata$invalid_value_exclusions <- list(sample_ids = dropped_samples, time_ids = dropped_times)
+  x <- .pre_history(x, "handle_invalid_values", list(
+    mode = mode, dropped_samples = dropped_samples, dropped_times = dropped_times
+  ))
+  warning(sprintf("%s %s removed %d well(s) and %d time point(s). Original flags are in metadata(x)$invalid_measurements.",
+                  report, mode, length(dropped_samples), length(dropped_times)), call. = FALSE)
+  x
 }
