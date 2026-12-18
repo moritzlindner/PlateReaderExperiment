@@ -1,9 +1,12 @@
 """Standard-library tests. All fixtures are synthetic, no instrument data."""
+import contextlib
 import hashlib
 from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+import time
+import tkinter as tk
 import unittest
 
 import tecan_browser as b
@@ -11,7 +14,7 @@ import tecan_browser as b
 
 def fixture(path, *, kinetic=False):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as con:
+    with contextlib.closing(sqlite3.connect(path)) as con, con:
         con.executescript("""
         CREATE TABLE Workspace(Id, ObjectId, Name, CompletedAt);
         CREATE TABLE MethodSnapshot(Id, WorkspaceId, MethodName);
@@ -105,7 +108,7 @@ class BrowserTests(unittest.TestCase):
         (third.parent/"corrupt.db").write_text("not a database")
         items,errors,counts=b.scan_roots([self.root],self.cache)
         self.assertEqual((len(items),len(errors),counts["files"]),(2,1,4))
-        with sqlite3.connect(self.k) as con:
+        with contextlib.closing(sqlite3.connect(self.k)) as con, con:
             con.execute("UPDATE Workspace SET Name='Changed experiment'")
         items,errors,counts=b.scan_roots([self.root],self.cache)
         self.assertIn("Changed experiment",[x["name"] for x in items])
@@ -118,6 +121,27 @@ class BrowserTests(unittest.TestCase):
         export.touch()
         self.assertEqual(set(b.discover(self.root)),{self.s,self.k})
         self.assertEqual(b.excel_files(b.inspect_database(self.s)[0]),[export])
+
+    def test_gui_smoke(self):
+        try:
+            window = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"No Tk display: {exc}")
+        self.addCleanup(window.destroy)
+        window.withdraw()
+        app = b.Browser(window, Path(self.temp.name) / "app", [str(self.root)])
+        deadline = time.monotonic() + 10
+        while app.busy and time.monotonic() < deadline:
+            window.update()
+            time.sleep(0.02)
+        self.assertFalse(app.busy)
+        self.assertEqual(len(app.tree.get_children()), 2)
+        app.vars["acquisition"].set("Kinetic")
+        app.apply_filters()
+        self.assertEqual(len(app.tree.get_children()), 1)
+        app.tree.selection_set(app.tree.get_children()[0])
+        app.selection_changed()
+        self.assertIn("Aborted", app.details.get("1.0", "end"))
 
 if __name__=="__main__":
     unittest.main()
