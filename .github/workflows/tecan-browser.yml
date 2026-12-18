@@ -1,0 +1,30 @@
+name: Tecan browser (Windows)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/tecan-browser/**'
+      - '.github/workflows/tecan-browser.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: 'x64'
+      - name: Test indexer
+        working-directory: tools/tecan-browser
+        run: python -m unittest -v test_browser
+      - name: Build Windows executable
+        working-directory: tools/tecan-browser
+        run: |
+          python -m pip install pyinstaller
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TecanExperimentBrowser tecan_browser.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TecanExperimentBrowser-Windows-x64
+          path: tools/tecan-browser/dist/TecanExperimentBrowser.exe
